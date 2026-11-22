@@ -226,3 +226,6 @@ def finish(ctx: Ctx) -> None:
             "Пока Вы не подписаны на анонсы — направления можно выбрать в „О сообществе“.")
     ctx.send(OutMessage(render("11", {"first_name": participant.first_name, "subscriptions_line": line}),
                         menu=True, key="11-registered"))
+    from .menu import onboarding_events
+
+    onboarding_events(ctx)

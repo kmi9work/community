@@ -55,9 +55,11 @@ def test_registration_happy_path(user, tg):
     user.press("reg:contact_yes")
     assert tg.last().key == "09-consent"
     assert "https://example.org/consent" in tg.last().text
-    msg = user.press("reg:consent_yes")
-    assert msg.key == "11-registered" and msg.menu is True
-    assert "Игры, Лекции" in msg.text
+    user.press("reg:consent_yes")
+    assert tg.keys()[-2:] == ["11-registered", "21-events-none"]
+    registered = tg.sent()[-2]
+    assert registered.menu is True
+    assert "Игры, Лекции" in registered.text
 
     [p] = q(Participant)
     assert (p.first_name, p.last_name, p.messenger_phone, p.contact_phone) == ("Иван", "Петров", "+79001234567",
@@ -67,6 +69,18 @@ def test_registration_happy_path(user, tg):
     assert c.channel == "telegram" and c.status == "given"
     subs = q(Subscription)
     assert len(subs) == 2 and all(s.subscribed for s in subs)
+
+
+def test_registration_offers_events_of_next_two_months(tg):
+    soon = make_event(days=10, title="Игра через десять дней")
+    make_event(days=95, title="Игра через три месяца")
+    u = User(tg, "2003")
+    u.register()
+    assert tg.keys()[-2:] == ["11-registered", "22-event-announcement"]
+    announcement_msg = tg.sent()[-1]
+    assert "Игра через десять дней" in announcement_msg.text
+    assert "Игра через три месяца" not in announcement_msg.text
+    assert u.buttons() == [f"ev:join:{soon}"]
 
 
 def test_registration_requires_phone_and_typed_name(tg):

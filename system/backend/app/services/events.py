@@ -25,16 +25,20 @@ class EventError(ValueError):
     pass
 
 
-def upcoming(session: Session, type_identifier: Optional[str] = None, limit: int = 20) -> list[Event]:
+def upcoming(session: Session, type_identifier: Optional[str] = None, limit: Optional[int] = 20,
+             until: Optional[date] = None) -> list[Event]:
     q = (
         select(Event)
         .join(EventType, EventType.id == Event.event_type_id)
         .where(Event.status.in_(UPCOMING_STATUSES), Event.date >= today_local())
         .order_by(Event.date, Event.time.is_(None), Event.time, Event.id)
-        .limit(limit)
     )
     if type_identifier:
         q = q.where(EventType.identifier == type_identifier)
+    if until is not None:
+        q = q.where(Event.date <= until)
+    if limit is not None:
+        q = q.limit(limit)
     return list(session.scalars(q))
 
 

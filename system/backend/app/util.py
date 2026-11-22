@@ -1,6 +1,7 @@
 """Время, даты по-русски, телефоны, аудит."""
 from __future__ import annotations
 
+import calendar
 import re
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -29,6 +30,14 @@ def now_local() -> datetime:
 
 def today_local() -> date:
     return now_local().date()
+
+
+def add_months(d: date, months: int) -> date:
+    """Та же дата через N календарных месяцев; 31-е в коротком месяце — его последний день."""
+    month = d.month - 1 + months
+    year = d.year + month // 12
+    month = month % 12 + 1
+    return date(year, month, min(d.day, calendar.monthrange(year, month)[1]))
 
 
 def as_utc(value: datetime | None) -> datetime | None:

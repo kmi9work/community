@@ -28,7 +28,8 @@ from ..services import events as esvc
 from ..services import forms as fsvc
 from ..services import participants as psvc
 from ..texts import read_doc, render
-from ..util import audit, extract_phone, fmt_date, fmt_datetime_local, fmt_time, now_utc, split_name, today_local
+from ..util import (audit, add_months, extract_phone, fmt_date, fmt_datetime_local, fmt_time, now_utc, split_name,
+                    today_local)
 from . import form
 from .core import Ctx
 from .render import TEXT_LIMITS, announcement, btn_about, btn_events, btn_me, btn_org, rows, trunc
@@ -227,9 +228,19 @@ def events_menu(ctx: Ctx) -> None:
     ctx.send(OutMessage(render("20"), buttons=rows(buttons, 2), key="20-events-type"))
 
 
-def list_events(ctx: Ctx, type_identifier: str | None) -> None:
+ONBOARDING_MONTHS = 2
+
+
+def onboarding_events(ctx: Ctx) -> None:
+    """Сразу после регистрации: афиша на два ближайших месяца с возможностью записаться."""
+    list_events(ctx, None, months=ONBOARDING_MONTHS, limit=None)
+
+
+def list_events(ctx: Ctx, type_identifier: str | None, months: int | None = None,
+                limit: int | None = 20) -> None:
     ctx.notice()
-    events = esvc.upcoming(ctx.session, type_identifier)
+    until = add_months(today_local(), months) if months else None
+    events = esvc.upcoming(ctx.session, type_identifier, limit=limit, until=until)
     if not events:
         if type_identifier:
             t = ctx.session.scalar(select(EventType).where(EventType.identifier == type_identifier))
