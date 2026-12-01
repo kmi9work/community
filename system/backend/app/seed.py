@@ -179,27 +179,77 @@ def _seed_consent(session: Session, docs: Path) -> None:
 
 
 def _seed_questionnaire(session: Session, docs: Path) -> None:
-    if session.scalar(select(func.count(Questionnaire.id)).where(Questionnaire.purpose == "registration")):
-        return
-    q = Questionnaire(title="Анкета записи на мероприятие", identifier="registration", purpose="registration",
-                      description="", is_active=True)
-    session.add(q)
-    session.flush()
-    order = 0
-    for file in sorted((docs / "questions").glob("*.md")) if (docs / "questions").is_dir() else []:
+    """Общая анкета записи: создаётся один раз, вопросы из файлов догружаются при каждом старте."""
+    q = session.scalar(select(Questionnaire).where(Questionnaire.purpose == "registration",
+                                                   Questionnaire.event_id.is_(None)))
+    if q is None:
+        identifier, n = "registration", 1
+        while session.scalar(select(Questionnaire.id).where(Questionnaire.identifier == identifier)):
+            n += 1
+            identifier = f"registration_{n}"
+        q = Questionnaire(title="Анкета записи на мероприятие", identifier=identifier,
+                          purpose="registration", description="", is_active=True)
+        session.add(q)
+        session.flush()
+    added, linked, skipped = _import_questions(session, docs / "questions", q)
+    if added or linked or skipped:
+        logs.event("seed.questionnaire", added=added, linked=linked, skipped=skipped)
+
+
+def _import_questions(session: Session, folder: Path, questionnaire: Questionnaire) -> tuple[int, int, int]:
+    """Вопросы из `personal_docs/questions/<identifier типа>.md`.
+
+    Файл даёт начальные вопросы анкеты записи для своего типа мероприятия. Уже
+    существующий вопрос с тем же текстом и теми же вариантами не дублируется —
+    ему добавляется тип (участник отвечает на такой вопрос один раз). Всё, что уже
+    есть, при повторном запуске не меняется; правки в CRM остаются.
+    """
+    if not folder.is_dir():
+        return 0, 0, 0
+    added = linked = skipped = 0
+    known = list(questionnaire.questions)
+    order = max((item.order for item in known), default=0)
+    for file in sorted(folder.glob("*.md")):
         event_type = session.scalar(select(EventType).where(EventType.identifier == file.stem))
+        if event_type is None:
+            skipped += 1
+            logs.event("seed.skipped", what="questions", file=file.name,
+                       reason=f"нет типа мероприятия с identifier {file.stem}")
+            continue
         for item in parse_questions(file.read_text(encoding="utf-8")):
+            same = _same_question(known, item)
+            if same is not None:
+                if all(t.id != event_type.id for t in same.event_types):
+                    same.event_types.append(event_type)
+                    linked += 1
+                if item["every"] and not same.ask_every_time:
+                    same.ask_every_time = True
+                continue
             order += 1
-            question = Question(questionnaire_id=q.id, text=item["text"], answer_type=item["type"],
+            question = Question(questionnaire=questionnaire, text=item["text"], answer_type=item["type"],
                                 max_choices=item["max"], required=item["type"] != "open",
                                 ask_every_time=item["every"], order=order, is_active=True)
-            if event_type is not None:
-                question.event_types = [event_type]
+            question.event_types = [event_type]
+            for oi, text in enumerate(item["options"], 1):
+                question.options.append(AnswerOption(text=text, order=oi, is_active=True))
             session.add(question)
             session.flush()
-            for oi, text in enumerate(item["options"], 1):
-                session.add(AnswerOption(question_id=question.id, text=text, order=oi, is_active=True))
-    logs.event("seed.questionnaire", questions=order)
+            known.append(question)
+            added += 1
+    return added, linked, skipped
+
+
+def _same_question(known: list[Question], item: dict) -> Question | None:
+    """Тот же вопрос: совпадают текст, вид ответа, число выборов и варианты."""
+    options = item["options"]
+    for question in known:
+        if question.text != item["text"] or question.answer_type != item["type"]:
+            continue
+        if question.max_choices != item["max"]:
+            continue
+        if [option.text for option in question.options] == options:
+            return question
+    return None
 
 
 def _seed_views(session: Session) -> None:
