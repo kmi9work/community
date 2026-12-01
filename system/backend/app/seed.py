@@ -94,6 +94,8 @@ def parse_questions(text: str) -> list[dict]:
             if questions:
                 questions[-1]["options"].append(line[2:].strip())
             continue
+        if line.startswith("#"):
+            continue  # `# Название` — заголовок файла, не вопрос
         if line.startswith("(") and questions:
             if "ввод" in line.lower() or "текст" in line.lower():
                 questions[-1]["type"] = "open"
@@ -125,7 +127,7 @@ def seed(session: Session) -> None:
     _seed_levels(session, docs)
     _seed_roles(session)
     _seed_consent(session, docs)
-    _seed_questionnaire(session, docs)
+    _seed_questions(session, docs)
     _seed_views(session)
     _seed_admin(session)
     session.flush()
@@ -178,8 +180,36 @@ def _seed_consent(session: Session, docs: Path) -> None:
                                 url=m.group(0).rstrip(".,)"), published_at=today, is_current=True))
 
 
-def _seed_questionnaire(session: Session, docs: Path) -> None:
-    """Общая анкета записи: создаётся один раз, вопросы из файлов догружаются при каждом старте."""
+def _seed_questions(session: Session, docs: Path) -> None:
+    """Анкета записи и опросы из `personal_docs/questions/*.md`.
+
+    Файл, имя которого совпадает с identifier типа мероприятия, даёт начальные
+    вопросы анкеты записи для этого типа. Остальные файлы — отдельные опросы
+    (название — первая строка `# Название`, иначе имя файла). Существующие
+    вопросы не дублируются, настройки из админки не перезаписываются.
+    """
+    folder = docs / "questions"
+    if not folder.is_dir():
+        return
+    registration = _ensure_registration(session)
+    groups: dict[int, tuple[Questionnaire, list[tuple[dict, EventType | None]]]] = {}
+
+    def group(questionnaire: Questionnaire) -> list[tuple[dict, EventType | None]]:
+        return groups.setdefault(questionnaire.id, (questionnaire, []))[1]
+
+    for file in sorted(folder.glob("*.md")):
+        title, body = _split_title(file.read_text(encoding="utf-8"))
+        event_type = session.scalar(select(EventType).where(EventType.identifier == file.stem))
+        questionnaire = registration if event_type is not None else _ensure_survey(session, file.stem, title)
+        group(questionnaire).extend((item, event_type) for item in parse_questions(body))
+    for questionnaire, items in groups.values():
+        added, linked = _import_items(session, questionnaire, items)
+        if added or linked:
+            logs.event("seed.questionnaire", identifier=questionnaire.identifier, added=added, linked=linked)
+
+
+def _ensure_registration(session: Session) -> Questionnaire:
+    """Общая анкета записи: создаётся один раз."""
     q = session.scalar(select(Questionnaire).where(Questionnaire.purpose == "registration",
                                                    Questionnaire.event_id.is_(None)))
     if q is None:
@@ -191,53 +221,66 @@ def _seed_questionnaire(session: Session, docs: Path) -> None:
                           purpose="registration", description="", is_active=True)
         session.add(q)
         session.flush()
-    added, linked, skipped = _import_questions(session, docs / "questions", q)
-    if added or linked or skipped:
-        logs.event("seed.questionnaire", added=added, linked=linked, skipped=skipped)
+    return q
 
 
-def _import_questions(session: Session, folder: Path, questionnaire: Questionnaire) -> tuple[int, int, int]:
-    """Вопросы из `personal_docs/questions/<identifier типа>.md`.
+def _ensure_survey(session: Session, identifier: str, title: str | None) -> Questionnaire:
+    """Опросник из файла: настройки существующего не меняются, правится в админке."""
+    q = session.scalar(select(Questionnaire).where(Questionnaire.identifier == identifier))
+    if q is not None:
+        return q
+    q = Questionnaire(title=title or identifier.replace("_", " ").capitalize(), identifier=identifier,
+                      purpose="survey", description="", is_active=True)
+    session.add(q)
+    session.flush()
+    logs.event("seed.survey", identifier=identifier, title=q.title)
+    return q
 
-    Файл даёт начальные вопросы анкеты записи для своего типа мероприятия. Уже
-    существующий вопрос с тем же текстом не дублируется — ему добавляется тип
-    (участник отвечает на такой вопрос один раз); его варианты и настройки,
-    поправленные в админке, остаются как есть. Всё, что уже есть, при повторном
-    запуске не меняется; правки в CRM остаются.
-    """
-    if not folder.is_dir():
-        return 0, 0, 0
-    added = linked = skipped = 0
-    known = list(questionnaire.questions)
-    order = max((item.order for item in known), default=0)
-    for file in sorted(folder.glob("*.md")):
-        event_type = session.scalar(select(EventType).where(EventType.identifier == file.stem))
-        if event_type is None:
-            skipped += 1
-            logs.event("seed.skipped", what="questions", file=file.name,
-                       reason=f"нет типа мероприятия с identifier {file.stem}")
+
+def _split_title(text: str) -> tuple[str | None, str]:
+    """Первая непустая строка `# Название` — название опросника, остальное — вопросы."""
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if not line.strip():
             continue
-        for item in parse_questions(file.read_text(encoding="utf-8")):
-            same = _same_question(known, item)
-            if same is not None:
-                if all(t.id != event_type.id for t in same.event_types):
-                    same.event_types.append(event_type)
-                    linked += 1
-                if item["every"] and not same.ask_every_time:
-                    same.ask_every_time = True
-                continue
-            order += 1
-            question = Question(questionnaire=questionnaire, text=item["text"], answer_type=item["type"],
-                                max_choices=item["max"], required=item["type"] != "open",
-                                ask_every_time=item["every"], order=order, is_active=True)
+        if line.lstrip().startswith("# "):
+            return line.lstrip()[2:].strip(), "\n".join(lines[i + 1:])
+        break
+    return None, text
+
+
+def _import_items(session: Session, questionnaire: Questionnaire,
+                  items: list[tuple[dict, EventType | None]]) -> tuple[int, int]:
+    """Добавить недостающие вопросы; у существующих дополнить только тип.
+
+    Вопрос узнаётся по тексту: варианты и настройки, поправленные в админке,
+    остаются как есть, повторный запуск ничего не дублирует.
+    """
+    known = list(questionnaire.questions)
+    order = max((question.order for question in known), default=0)
+    added = linked = 0
+    for item, event_type in items:
+        same = _same_question(known, item)
+        if same is not None:
+            if event_type is not None and all(t.id != event_type.id for t in same.event_types):
+                same.event_types.append(event_type)
+                linked += 1
+            if item["every"] and not same.ask_every_time:
+                same.ask_every_time = True
+            continue
+        order += 1
+        question = Question(questionnaire=questionnaire, text=item["text"], answer_type=item["type"],
+                            max_choices=item["max"], required=item["type"] != "open",
+                            ask_every_time=item["every"], order=order, is_active=True)
+        if event_type is not None:
             question.event_types = [event_type]
-            for oi, text in enumerate(item["options"], 1):
-                question.options.append(AnswerOption(text=text, order=oi, is_active=True))
-            session.add(question)
-            session.flush()
-            known.append(question)
-            added += 1
-    return added, linked, skipped
+        for oi, text in enumerate(item["options"], 1):
+            question.options.append(AnswerOption(text=text, order=oi, is_active=True))
+        session.add(question)
+        session.flush()
+        known.append(question)
+        added += 1
+    return added, linked
 
 
 def _same_question(known: list[Question], item: dict) -> Question | None:

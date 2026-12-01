@@ -20,6 +20,11 @@ def _questions():
         return {item.text: [t.identifier for t in item.event_types] for item in q.questions}
 
 
+def _survey(identifier: str) -> Questionnaire | None:
+    with db.session_scope() as s:
+        return s.scalar(select(Questionnaire).where(Questionnaire.identifier == identifier))
+
+
 def test_new_questions_file_is_imported(engine, tmp_path):
     """Файл `questions/<identifier типа>.md`, добавленный после первого запуска, попадает в CRM."""
     docs = tmp_path / "personal_docs"
@@ -61,13 +66,49 @@ def test_new_questions_file_is_imported(engine, tmp_path):
         with db.session_scope() as s:
             seed(s)
         assert _questions() == after
+    finally:
+        settings.personal_docs_dir = FIXTURES
 
-        # файл с несуществующим типом пропускается, наполнение не падает
-        (docs / "questions" / "unknown.md").write_text("Вопрос? (выбор одного варианта)\n- Да\n", encoding="utf-8")
+
+def test_questions_file_without_event_type_is_survey(engine, tmp_path):
+    """Файл, имя которого не совпадает с типом мероприятия, — отдельный опрос."""
+    docs = tmp_path / "personal_docs"
+    shutil.copytree(FIXTURES, docs)
+    settings.personal_docs_dir = docs
+    try:
         with db.session_scope() as s:
             seed(s)
-        assert _questions() == after
+        (docs / "questions" / "keysy.md").write_text(
+            "# Кейсы\n"
+            "Ваш пол (выбор одного варианта)\n- Мужской\n- Женский\n"
+            "У вас есть кейс? (выбор одного варианта)\n- Да\n- Нет\n"
+            "Какую Вы занимаете должность?\n(Поле для ввода текста)\n",
+            encoding="utf-8",
+        )
         with db.session_scope() as s:
-            assert s.scalar(select(EventType).where(EventType.identifier == "unknown")) is None
+            seed(s)
+        survey = _survey("keysy")
+        assert survey is not None
+        assert survey.purpose == "survey" and survey.title == "Кейсы" and survey.is_active
+        with db.session_scope() as s:
+            questions = {q.text: (q.answer_type, [o.text for o in q.options])
+                         for q in s.scalars(select(Question).where(Question.questionnaire_id == survey.id))}
+        assert sorted(questions) == ["Ваш пол", "Какую Вы занимаете должность?", "У вас есть кейс?"]
+        assert questions["Ваш пол"] == ("single", ["Мужской", "Женский"])
+        assert questions["Какую Вы занимаете должность?"] == ("open", [])
+        # в анкете записи файл опроса ничего не меняет
+        assert "У вас есть кейс?" not in _questions()
+
+        # повторный запуск не дублирует вопросы и не переименовывает опрос
+        with db.session_scope() as s:
+            saved = s.get(Questionnaire, survey.id)
+            assert saved is not None
+            saved.title = "Кейсы (правка админки)"
+        with db.session_scope() as s:
+            seed(s)
+        again = _survey("keysy")
+        assert again is not None and again.title == "Кейсы (правка админки)"
+        with db.session_scope() as s:
+            assert len(list(s.scalars(select(Question).where(Question.questionnaire_id == survey.id)))) == 3
     finally:
         settings.personal_docs_dir = FIXTURES
