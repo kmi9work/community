@@ -245,13 +245,19 @@ def test_default_reminders_and_event_questionnaire(admin):
     assert rules[0]["when"] == "в 10:00 накануне"
     assert rules[0]["bot_text"]  # текст бота по умолчанию виден в админке
 
-    payload = {"title": "Анкета игры", "identifier": "game_form", "purpose": "registration", "event": ev["id"]}
-    assert admin.post("/api/r/questionnaires", json=payload, headers=H).status_code == 200
-    assert admin.post("/api/r/questionnaires", json={**payload, "identifier": "game_form_2"},
-                      headers=H).status_code == 422
     # общая анкета записи уже есть после наполнения
     assert admin.post("/api/r/questionnaires", json={"title": "Общая", "identifier": "reg_common",
                                                      "purpose": "registration"}, headers=H).status_code == 422
-    # у опроса мероприятия нет
-    assert admin.post("/api/r/questionnaires", json={"title": "Опрос", "identifier": "sv1", "purpose": "survey",
-                                                     "event": ev["id"]}, headers=H).status_code == 422
+    # опрос можно выбрать в мероприятии: при записи он выдаётся вместо вопросов по типу
+    r = admin.post("/api/r/questionnaires", json={"title": "Кейсы", "identifier": "keysy", "purpose": "survey"},
+                   headers=H)
+    assert r.status_code == 200, r.text
+    sid = r.json()["id"]
+    assert admin.patch(f"/api/r/events/{ev['id']}", json={"registration_questionnaire": sid},
+                       headers=H).status_code == 200
+    card = admin.get(f"/api/r/events/{ev['id']}").json()
+    assert card["registration_questionnaire"] == {"id": sid, "label": "Кейсы"}
+    # выбор снимается
+    assert admin.patch(f"/api/r/events/{ev['id']}", json={"registration_questionnaire": None},
+                       headers=H).status_code == 200
+    assert admin.get(f"/api/r/events/{ev['id']}").json()["registration_questionnaire"] is None

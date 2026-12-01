@@ -10,20 +10,13 @@ from ..models import Answer, Event, Participant, Question, Questionnaire, Survey
 
 
 def registration_questionnaire(session: Session, event: Optional[Event] = None) -> Optional[Questionnaire]:
-    """Анкета записи: своя у мероприятия, иначе общая (без мероприятия)."""
-    if event is not None:
-        own = session.scalar(
-            select(Questionnaire)
-            .where(Questionnaire.purpose == "registration", Questionnaire.is_active.is_(True),
-                   Questionnaire.event_id == event.id)
-            .order_by(Questionnaire.id)
-        )
-        if own is not None:
-            return own
+    """Анкета записи: выбранная в мероприятии, иначе общая."""
+    if event is not None and event.registration_questionnaire is not None \
+            and event.registration_questionnaire.is_active:
+        return event.registration_questionnaire
     return session.scalar(
         select(Questionnaire)
-        .where(Questionnaire.purpose == "registration", Questionnaire.is_active.is_(True),
-               Questionnaire.event_id.is_(None))
+        .where(Questionnaire.purpose == "registration", Questionnaire.is_active.is_(True))
         .order_by(Questionnaire.id)
     )
 
@@ -49,10 +42,12 @@ def registration_questions(session: Session, participant: Participant, event: Ev
     questionnaire = registration_questionnaire(session, event)
     if questionnaire is None:
         return None, []
-    questions = [
-        q for q in questionnaire.questions
-        if not q.event_types or event.event_type_id in {t.id for t in q.event_types}
-    ]
+    questions = list(questionnaire.questions)
+    # Вопросы анкеты записи ограничены типами мероприятий; выбранный в мероприятии
+    # опрос задаётся целиком.
+    if questionnaire.purpose == "registration":
+        questions = [q for q in questions
+                     if not q.event_types or event.event_type_id in {t.id for t in q.event_types}]
     return questionnaire, _filter(questions, answered_question_ids(session, participant.id))
 
 

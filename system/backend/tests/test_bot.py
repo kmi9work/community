@@ -436,17 +436,20 @@ def test_question_text_escaped_once(user, tg):
 
 
 def test_event_registration_questionnaire(engine, user, tg):
-    """Анкета записи может быть своя у мероприятия — бот спрашивает её вопросы."""
+    """При записи выдаётся опрос, выбранный в мероприятии."""
     from app.models import Questionnaire
 
     user.register()
     event_id = make_event("lecture", days=3)
     with db.session_scope() as s:
-        qn = Questionnaire(title="Анкета лекции", identifier="lecture_form", purpose="registration",
-                          event_id=event_id)
+        qn = Questionnaire(title="Кейсы", identifier="keysy", purpose="survey")
         s.add(qn)
         s.flush()
         s.add(Question(questionnaire_id=qn.id, text="Что принесёте?", answer_type="open", order=1))
+        s.flush()
+        event = s.get(Event, event_id)
+        assert event is not None
+        event.registration_questionnaire_id = qn.id
     user.press(f"ev:join:{event_id}")
     assert tg.last().key == "27-form-question"
     assert "Что принесёте?" in tg.last().text

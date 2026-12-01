@@ -210,8 +210,7 @@ def _seed_questions(session: Session, docs: Path) -> None:
 
 def _ensure_registration(session: Session) -> Questionnaire:
     """Общая анкета записи: создаётся один раз."""
-    q = session.scalar(select(Questionnaire).where(Questionnaire.purpose == "registration",
-                                                   Questionnaire.event_id.is_(None)))
+    q = session.scalar(select(Questionnaire).where(Questionnaire.purpose == "registration"))
     if q is None:
         identifier, n = "registration", 1
         while session.scalar(select(Questionnaire.id).where(Questionnaire.identifier == identifier)):

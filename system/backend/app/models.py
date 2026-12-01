@@ -322,6 +322,10 @@ class Event(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     title: Mapped[str] = mapped_column(String(300))
     event_type_id: Mapped[int] = mapped_column(ForeignKey("event_types.id"), index=True)
+    # Какой опрос выдавать при записи: пусто — вопросы анкеты записи по типу мероприятия
+    registration_questionnaire_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("questionnaires.id", ondelete="SET NULL"), index=True
+    )
     date: Mapped[date] = mapped_column(Date, index=True)
     time: Mapped[Optional[time]] = mapped_column(Time)
     address: Mapped[str] = mapped_column(String(500), default="")
@@ -341,6 +345,9 @@ class Event(Base):
     updated_by_id: Mapped[Optional[int]] = mapped_column(ForeignKey("admins.id", ondelete="SET NULL"))
 
     event_type: Mapped[EventType] = relationship()
+    registration_questionnaire: Mapped[Optional["Questionnaire"]] = relationship(
+        foreign_keys=[registration_questionnaire_id]
+    )
     participations: Mapped[list["Participation"]] = relationship(back_populates="event")
     organizers: Mapped[list["OrganizerParticipation"]] = relationship(back_populates="event")
     reminders: Mapped[list["Reminder"]] = relationship(back_populates="event", order_by="Reminder.id")
@@ -429,12 +436,9 @@ class Questionnaire(Base):
     title: Mapped[str] = mapped_column(String(300))
     identifier: Mapped[str] = mapped_column(String(64), unique=True)
     purpose: Mapped[str] = mapped_column(String(16), default="survey")
-    # Анкета записи: пусто — общая для всех мероприятий, иначе — анкета одного мероприятия
-    event_id: Mapped[Optional[int]] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"), index=True)
     description: Mapped[str] = mapped_column(Text, default="")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
-    event: Mapped[Optional["Event"]] = relationship()
     questions: Mapped[list["Question"]] = relationship(
         back_populates="questionnaire", order_by="(Question.order, Question.id)"
     )

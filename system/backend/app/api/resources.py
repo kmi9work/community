@@ -245,6 +245,8 @@ register(Resource(
     fields=[
         F("title", "Название", required=True),
         F("event_type", "Тип мероприятия", "fk", ref="event_types", required=True),
+        F("registration_questionnaire", "Опрос при записи", "fk", ref="questionnaires", create=False, list=False,
+          help="Какой опрос выдавать при записи; пусто — вопросы анкеты записи по типу мероприятия"),
         F("date", "Дата", "date", required=True),
         F("time", "Время", "time", create=False),
         F("address", "Место", create=False),
@@ -463,21 +465,12 @@ register(Resource(
 
 def _questionnaire_before(session, q, data, admin, creating):
     purpose = data.get("purpose", q.purpose)
-    event = data.get("event", getattr(q, "event", None))
     if purpose != "registration":
-        if event is not None:
-            raise ValidationFailed("Мероприятие задаётся только для анкеты записи", "event")
         return
-    # анкета записи одна на мероприятие (и одна общая для мероприятий без своей)
-    event_id = event.id if event is not None else None
-    stmt = select(Questionnaire.id).where(Questionnaire.purpose == "registration",
-                                          Questionnaire.id != (q.id or 0))
-    stmt = (stmt.where(Questionnaire.event_id == event_id) if event_id is not None
-            else stmt.where(Questionnaire.event_id.is_(None)))
-    if session.scalar(stmt):
-        message = ("Анкета записи для этого мероприятия уже есть" if event_id is not None
-                   else "Общая анкета записи на мероприятие может быть только одна")
-        raise ValidationFailed(message, "event")
+    # общая анкета записи может быть только одна
+    if session.scalar(select(Questionnaire.id).where(Questionnaire.purpose == "registration",
+                                                     Questionnaire.id != (q.id or 0))):
+        raise ValidationFailed("Общая анкета записи на мероприятие может быть только одна", "purpose")
 
 
 register(Resource(
@@ -486,15 +479,12 @@ register(Resource(
         F("title", "Название", required=True),
         F("identifier", "identifier", required=True, immutable=True),
         F("purpose", "Назначение", "enum", QUESTIONNAIRE_PURPOSE, required=True),
-        F("event", "Мероприятие", "fk", ref="events",
-          help="Для анкеты записи: пусто — общая анкета для всех мероприятий"),
         F("description", "Описание", "text", list=False),
         F("is_active", "Активен", "bool"),
         F("questions_count", "Вопросов", "computed", getter=lambda s, q: len([x for x in q.questions if x.is_active])),
     ],
     search=search_ilike(Questionnaire.title, Questionnaire.identifier),
-    filters=[Filter("purpose", "Назначение", "enum", QUESTIONNAIRE_PURPOSE), Filter("is_active", "Активен", "bool"),
-             Filter("event", "Мероприятие", "fk", ref="events")],
+    filters=[Filter("purpose", "Назначение", "enum", QUESTIONNAIRE_PURPOSE), Filter("is_active", "Активен", "bool")],
     before_save=_questionnaire_before,
 ))
 

@@ -14,8 +14,7 @@ FIXTURES = Path(__file__).parent / "fixtures" / "personal_docs"
 
 def _questions():
     with db.session_scope() as s:
-        q = s.scalar(select(Questionnaire).where(Questionnaire.purpose == "registration",
-                                                 Questionnaire.event_id.is_(None)))
+        q = s.scalar(select(Questionnaire).where(Questionnaire.purpose == "registration"))
         assert q is not None
         return {item.text: [t.identifier for t in item.event_types] for item in q.questions}
 
