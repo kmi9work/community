@@ -6,7 +6,7 @@ from PIL import Image
 from sqlalchemy import select
 
 from app import db
-from app.models import Broadcast
+from app.models import Answer, Broadcast, Participation
 from tests.conftest import User
 from tests.test_bot import make_event, q
 
@@ -37,6 +37,7 @@ def test_login_required_and_csrf(client):
 def test_meta_and_lists(admin):
     meta = admin.get("/api/meta").json()["resources"]
     assert {"participants", "events", "broadcasts", "appeals", "roles"} <= set(meta)
+    assert meta["participations"]["can_delete"] is True
     r = admin.get("/api/r/event_types", params={"sort": "order"}).json()
     assert [t["identifier"] for t in r["items"]][:2] == ["game", "lecture"]
     views = admin.get("/api/views").json()
@@ -118,6 +119,34 @@ def test_event_lifecycle(admin, tg):
     # выгрузка
     x = admin.get("/api/export/runs", params={"f.event": ev["id"]})
     assert x.status_code == 200 and x.headers["content-type"].startswith("application/vnd.openxml")
+
+
+def test_admin_deletes_participation(admin, tg):
+    ev = make_event(seats=1)
+    u = User(tg, "1002")
+    u.register()
+    u.press(f"ev:join:{ev}")
+    while tg.last().key == "27-form-question":
+        b = [x for x in u.buttons() if x[0] in "qm"]
+        if b and b[0].startswith("q:"):
+            u.press(b[0])
+        elif b:
+            u.press(b[0])
+            u.press("g:" + b[0].split(":")[1])
+        else:
+            u.text("ответ")
+    assert admin.get(f"/api/r/events/{ev}").json()["registered"] == "0 / 1 (+1 ждут)"
+    items = admin.get("/api/r/participations", params={"f.event": ev}).json()["items"]
+    assert len(items) == 1
+    pid = items[0]["id"]
+    assert admin.delete(f"/api/r/participations/{pid}", headers=H).status_code == 200
+    assert admin.get("/api/r/participations", params={"f.event": ev}).json()["items"] == []
+    # место освободилось, ответы анкеты по мероприятию остались
+    assert admin.get(f"/api/r/events/{ev}").json()["registered"] == "0 / 1"
+    with db.session_scope() as s:
+        assert s.get(Participation, pid) is None
+        assert s.scalar(select(Answer).where(Answer.event_id == ev)) is not None
+    assert admin.delete(f"/api/r/participations/{pid}", headers=H).status_code == 404
 
 
 def test_broadcast_flow_api(admin, tg):

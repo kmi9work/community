@@ -322,7 +322,7 @@ def _participation_after(session, part: Participation, data, admin, creating):
 
 register(Resource(
     name="participations", title="Участие в мероприятии", model=Participation, default_sort="registered_at",
-    can_delete=False,
+    can_delete=True,
     fields=[
         F("participant", "Участник", "fk", ref="participants", required=True, immutable=True),
         F("event", "Мероприятие", "fk", ref="events", required=True, immutable=True),

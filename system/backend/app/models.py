@@ -376,7 +376,7 @@ class Participation(Base):
     role: Mapped[Optional[GameRole]] = relationship()
 
     def label(self) -> str:
-        return f"Запись #{self.id}"
+        return f"{self.participant.label()} — {self.event.label()}"
 
 
 class OrganizerParticipation(Base):

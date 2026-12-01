@@ -171,6 +171,7 @@ function EventParticipants({ row }: Ctx) {
       <p className="muted small">
         Заявка ждёт решения, пока «Статус записи» не станет «записан» (участнику уйдёт сообщение о подтверждении) или «заявка отклонена»
         (уйдёт сообщение об отказе). Напоминания и «Список для мастера» — только для записанных.
+        Кнопка «×» удаляет запись окончательно: участнику сообщение не отправляется, ответы анкеты остаются.
       </p>
       <Sub resource="participations" fixed={{ event: String(row.id) }} create={{ event: row.id }} reloadKey={key}
         actions={<><button className="ghost" onClick={() => bulk("came")}>Отметить всех пришедшими</button><button className="ghost" onClick={() => bulk(null)}>Снять отметки</button></>} />
