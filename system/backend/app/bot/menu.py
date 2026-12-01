@@ -32,7 +32,7 @@ from ..util import (audit, add_months, extract_phone, fmt_date, fmt_datetime_loc
                     today_local)
 from . import form
 from .core import Ctx
-from .render import TEXT_LIMITS, announcement, btn_about, btn_events, btn_me, btn_org, rows, trunc
+from .render import TEXT_LIMITS, announcement, btn_about, btn_events, btn_me, btn_org, event_values, rows, trunc
 
 S_EDIT_NAME = "me_edit_name"
 S_EDIT_PHONE = "me_edit_phone"
@@ -200,6 +200,12 @@ def on_callback(ctx: Ctx, code: str) -> None:
             cancel_ask(ctx, int(arg))
         elif code.startswith("ev:cancel:"):
             cancel_own(ctx, int(arg))
+        elif code.startswith("ev:come:"):
+            confirm_attendance(ctx, int(arg))
+        elif code.startswith("ev:skip_ask:"):
+            skip_ask(ctx, int(arg))
+        elif code.startswith("ev:skip:"):
+            skip_own(ctx, int(arg))
         elif code.startswith("ev:unsub:"):
             unsubscribe(ctx, int(arg))
         elif code.startswith("sub:toggle:"):
@@ -652,6 +658,47 @@ def cancel_own(ctx: Ctx, participation_id: int) -> None:
     ctx.notice()
     title = part.event.title
     esvc.cancel_by_participant(ctx.session, part, f"participant:{ctx.participant.id}")
+    ctx.send(OutMessage(render("69", {"event_title": title}, variant=1),
+                        buttons=[[btn_events()], [btn_me()]], key="69-event-cancelled"))
+
+
+def confirm_attendance(ctx: Ctx, event_id: int) -> None:
+    """«Подтвердить участие» в напоминании с галочкой подтверждения."""
+    p = ctx.participant
+    event = ctx.session.get(Event, event_id)
+    part = esvc.participation(ctx.session, p.id, event_id) if p is not None else None
+    if p is None or event is None or part is None or part.status not in PARTICIPATION_ACTIVE:
+        ctx.notice("Запись не найдена")
+        return
+    ctx.notice()
+    esvc.confirm_by_participant(ctx.session, part, f"participant:{p.id}")
+    ctx.send(OutMessage(render("72", event_values(event)), buttons=[[btn_me()]],
+                        key="72-event-come-confirmed"))
+
+
+def skip_ask(ctx: Ctx, event_id: int) -> None:
+    """«Не смогу прийти» в напоминании: сначала спрашиваем подтверждение отмены."""
+    p = ctx.participant
+    part = esvc.participation(ctx.session, p.id, event_id) if p is not None else None
+    if part is None or part.status not in PARTICIPATION_ACTIVE:
+        ctx.notice("Запись не найдена")
+        return
+    ctx.notice()
+    ctx.send(OutMessage(render("69", {"event_title": part.event.title}),
+                        buttons=[[Button("Да, отменить", f"ev:skip:{part.event.id}")],
+                                 [Button("Оставить запись", "me:events")]],
+                        key="69-event-cancel"))
+
+
+def skip_own(ctx: Ctx, event_id: int) -> None:
+    p = ctx.participant
+    part = esvc.participation(ctx.session, p.id, event_id) if p is not None else None
+    if p is None or part is None or part.status not in PARTICIPATION_ACTIVE:
+        ctx.notice("Запись не найдена")
+        return
+    ctx.notice()
+    title = part.event.title
+    esvc.cancel_by_participant(ctx.session, part, f"participant:{p.id}")
     ctx.send(OutMessage(render("69", {"event_title": title}, variant=1),
                         buttons=[[btn_events()], [btn_me()]], key="69-event-cancelled"))
 

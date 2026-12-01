@@ -121,3 +121,15 @@ def split_name(text: str) -> tuple[str, str]:
 
 def hours(value: float) -> timedelta:
     return timedelta(hours=value)
+
+
+def reminder_due(d: date, t: time | None, *, hours_before: float | None = None,
+                 at_time: time | None = None, days_before: int | None = None) -> datetime | None:
+    """Срок отправки напоминания в UTC: за N часов до начала или в заданное местное
+    время за N дней до даты мероприятия (например, в 10:00 накануне)."""
+    if at_time is not None:
+        day = d - timedelta(days=days_before or 0)
+        return datetime.combine(day, at_time, tzinfo=tz()).astimezone(timezone.utc)
+    if hours_before is None:
+        return None
+    return event_start(d, t) - hours(hours_before)

@@ -7,6 +7,7 @@ import { RefSelect } from "./components/fields";
 import { errorText, ToastProvider, useToast } from "./components/ui";
 import { MeContext, MetaContext, useMe, useMeta, type Me } from "./context";
 import { CardPage } from "./pages/CardPage";
+import { Messages } from "./pages/Messages";
 
 const MAIN = [
   ["participants", "Участники"],
@@ -21,6 +22,7 @@ const DICTS = [
   ["activity_types", "Типы деятельности"],
   ["roles", "Роли на игре"],
   ["consent_documents", "Документы о согласии"],
+  ["reminder_rules", "Напоминания по умолчанию"],
 ];
 
 export default function App() {
@@ -125,6 +127,7 @@ function Layout() {
         ))}
         <div className="nav-group">Справочники</div>
         {DICTS.map(([r, t]) => <NavLink key={r} to={`/r/${r}`}>{t}</NavLink>)}
+        <NavLink to="/messages">Тексты сообщений</NavLink>
         <div className="nav-group">Ещё</div>
         <NavLink to="/control">Контроль</NavLink>
         <NavLink to="/r/admins">Администраторы</NavLink>
@@ -140,6 +143,7 @@ function Layout() {
           <Route path="/r/:resource" element={<ListPage />} />
           <Route path="/r/:resource/:id" element={<CardRoute />} />
           <Route path="/control" element={<Control />} />
+          <Route path="/messages" element={<Messages />} />
           <Route path="/profile" element={<Profile />} />
           <Route path="*" element={<p className="page muted">Страница не найдена</p>} />
         </Routes>

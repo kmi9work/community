@@ -17,6 +17,7 @@ from ..models import (
     Participant,
     Participation,
     Reminder,
+    ReminderRule,
 )
 from ..util import audit, now_utc, today_local
 
@@ -134,6 +135,33 @@ def cancel_by_participant(session: Session, part: Participation, actor: str) -> 
     session.flush()
     audit(session, actor, "participation_cancelled", part, event_id=part.event_id)
     logs.event("event.participation_cancelled", participant_id=part.participant_id, event_id=part.event_id)
+
+
+def apply_default_reminders(session: Session, event: Event) -> int:
+    """Скопировать напоминания по умолчанию типа мероприятия в «Напоминания» мероприятия."""
+    rules = session.scalars(
+        select(ReminderRule)
+        .where(ReminderRule.event_type_id == event.event_type_id, ReminderRule.is_active.is_(True))
+        .order_by(ReminderRule.order, ReminderRule.id)
+    )
+    count = 0
+    for rule in rules:
+        session.add(Reminder(event_id=event.id, hours_before=rule.hours_before, days_before=rule.days_before,
+                             at_time=rule.at_time, text=rule.text, confirm=rule.confirm, is_active=True))
+        count += 1
+    if count:
+        session.flush()
+        logs.event("event.default_reminders", event_id=event.id, count=count)
+    return count
+
+
+def confirm_by_participant(session: Session, part: Participation, actor: str) -> None:
+    """Участник подтвердил участие по просьбе в напоминании."""
+    part.confirmed_at = now_utc()
+    session.flush()
+    audit(session, actor, "participation_confirmed_by_participant", part, event_id=part.event_id)
+    logs.event("event.participation_confirmed_by_participant", participant_id=part.participant_id,
+               event_id=part.event_id)
 
 
 def _cancel_pending_reminders(session: Session, event: Event, reason: str) -> None:

@@ -196,6 +196,10 @@ tr.empty td { text-align: center; color: var(--muted); padding: 24px; cursor: de
 .progress .bar div { height: 100%; background: var(--accent); }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
 .card-link { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; font-weight: 600; }
+.pre-line { white-space: pre-line; word-break: break-word; }
+.message-text { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; margin-bottom: 8px; }
+.message-text summary { cursor: pointer; }
+.message-block { white-space: pre-wrap; word-break: break-word; background: var(--accent-soft); border-radius: 8px; padding: 8px 10px; margin: 8px 0 0; font: inherit; }
 
 /* --- окна и уведомления --- */
 .modal-back { position: fixed; inset: 0; background: rgba(10, 15, 25, 0.45); display: grid; place-items: center; z-index: 50; padding: 16px; }

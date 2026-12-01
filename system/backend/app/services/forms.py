@@ -9,10 +9,21 @@ from sqlalchemy.orm import Session
 from ..models import Answer, Event, Participant, Question, Questionnaire, SurveyRun
 
 
-def registration_questionnaire(session: Session) -> Optional[Questionnaire]:
+def registration_questionnaire(session: Session, event: Optional[Event] = None) -> Optional[Questionnaire]:
+    """Анкета записи: своя у мероприятия, иначе общая (без мероприятия)."""
+    if event is not None:
+        own = session.scalar(
+            select(Questionnaire)
+            .where(Questionnaire.purpose == "registration", Questionnaire.is_active.is_(True),
+                   Questionnaire.event_id == event.id)
+            .order_by(Questionnaire.id)
+        )
+        if own is not None:
+            return own
     return session.scalar(
         select(Questionnaire)
-        .where(Questionnaire.purpose == "registration", Questionnaire.is_active.is_(True))
+        .where(Questionnaire.purpose == "registration", Questionnaire.is_active.is_(True),
+               Questionnaire.event_id.is_(None))
         .order_by(Questionnaire.id)
     )
 
@@ -35,7 +46,7 @@ def _filter(questions: list[Question], answered: set[int]) -> list[Question]:
 
 
 def registration_questions(session: Session, participant: Participant, event: Event) -> tuple[Optional[Questionnaire], list[Question]]:
-    questionnaire = registration_questionnaire(session)
+    questionnaire = registration_questionnaire(session, event)
     if questionnaire is None:
         return None, []
     questions = [

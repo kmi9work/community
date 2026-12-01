@@ -40,12 +40,15 @@ from ..models import (
     Question,
     Questionnaire,
     Reminder,
+    ReminderRule,
     Subscription,
     SurveyRefusal,
     SurveyRun,
 )
 from ..auth import hash_password
+from ..services import broadcasts as bsvc
 from ..services import events as esvc
+from ..texts import render as render_text
 from ..util import audit, now_utc, today_local
 from .crud import F, Filter, Resource, ValidationFailed, register, search_ilike
 
@@ -159,6 +162,10 @@ register(Resource(
         F("surveys_declined_all", "Отказ от всех опросов", "bool", list=False),
         F("registered_at", "Дата регистрации", "datetime", editable=False),
         F("deleted_at", "Дата удаления", "datetime", editable=False, list=False),
+        F("internal_name", "Внутреннее имя", list=False,
+          help="Видит только администратор: в боте и рассылках не участвует"),
+        F("internal_comment", "Внутренний комментарий", "text", list=False,
+          help="Видит только администратор: в боте и рассылках не участвует"),
     ],
     search=participant_search,
     filters=[
@@ -228,6 +235,9 @@ def _event_before_save(session, event: Event, data: dict, admin, creating: bool)
 
 def _event_after_save(session, event, data, admin, creating):
     audit(session, actor(admin), "event_created" if creating else "event_edited", event, fields=sorted(data))
+    if creating:
+        # напоминания по умолчанию типа мероприятия — строки «Напоминаний» мероприятия
+        esvc.apply_default_reminders(session, event)
 
 
 register(Resource(
@@ -321,6 +331,7 @@ register(Resource(
         F("attendance", "Присутствие", "enum", ATTENDANCE, create=False),
         F("registered_at", "Дата записи", "datetime", editable=False, create=False),
         F("decided_at", "Подтверждено или отклонено", "datetime", editable=False, create=False, list=False),
+        F("confirmed_at", "Участие подтверждено участником", "datetime", editable=False, create=False),
         F("starred", "Ответы на вопросы со звёздочкой", "computed", getter=_starred_answers),
     ],
     search=via_participant(Participation),
@@ -360,16 +371,90 @@ register(Resource(
     before_save=_organizer_before,
 ))
 
+
+def _reminder_timing(data: dict, obj) -> None:
+    """Один срок: либо «за N часов», либо «в HH:MM за N дней до даты»."""
+    hours_before = data.get("hours_before", getattr(obj, "hours_before", None))
+    at_time = data.get("at_time", getattr(obj, "at_time", None))
+    if at_time is not None:
+        if hours_before is not None:
+            raise ValidationFailed("Задайте один срок: часы до начала или время до мероприятия", "hours_before")
+        days = data.get("days_before", getattr(obj, "days_before", None)) or 0
+        if days < 0:
+            raise ValidationFailed("Дней до мероприятия — не меньше нуля", "days_before")
+        data["days_before"] = days
+        data["hours_before"] = None
+        return
+    if hours_before is None:
+        raise ValidationFailed("Задайте срок: часы до начала или время до мероприятия", "hours_before")
+    data["days_before"] = None
+    data["at_time"] = None
+
+
+def _reminder_before(session, reminder, data, admin, creating):
+    _reminder_timing(data, reminder)
+
+
+def _reminder_rule_before(session, rule, data, admin, creating):
+    _reminder_timing(data, rule)
+
+
+def _reminder_bot_text(session, reminder: Reminder) -> str:
+    """Текст, который уйдёт участникам, если свой текст не задан (шаблон 70)."""
+    if (reminder.text or "").strip():
+        return reminder.text
+    if reminder.event is None:
+        return ""
+    from ..bot.render import event_values
+
+    try:
+        return render_text("70", event_values(reminder.event))
+    except Exception:  # noqa: BLE001 — текстов может не быть в развёртывании
+        return ""
+
+
 register(Resource(
-    name="reminders", title="Напоминания", model=Reminder, can_delete=True, default_sort="-hours_before",
+    name="reminders", title="Напоминания", model=Reminder, can_delete=True, default_sort="id",
     fields=[
         F("event", "Мероприятие", "fk", ref="events", required=True, immutable=True),
-        F("hours_before", "За сколько часов до начала", "float", required=True),
+        F("when", "Когда", "computed", getter=lambda s, r: r.when_label()),
+        F("hours_before", "За сколько часов до начала", "float",
+          help="Напоминание в определённое время — поле пустое"),
+        F("at_time", "Время", "time",
+          help="Например, 10:00 — «в определённое время до мероприятия»"),
+        F("days_before", "За сколько дней до мероприятия", "int",
+          help="Для «в определённое время»: 1 — в предыдущий день; 0 или пусто — в день мероприятия"),
+        F("confirm", "Запросить подтверждение участия", "bool",
+          help="Участник получит просьбу подтвердить участие; ответ виден в «Участии»"),
         F("text", "Текст (пусто — текст по умолчанию)", "text"),
+        F("bot_text", "Текст бота по умолчанию", "computed", list=False, getter=_reminder_bot_text),
         F("is_active", "Активно", "bool"),
         F("sent_at", "Отправлено", "datetime", editable=False, create=False),
     ],
-    filters=[Filter("event", "Мероприятие", "fk", ref="events"), Filter("is_active", "Активно", "bool")],
+    filters=[Filter("event", "Мероприятие", "fk", ref="events"), Filter("is_active", "Активно", "bool"),
+             Filter("confirm", "С подтверждением", "bool")],
+    before_save=_reminder_before,
+))
+
+register(Resource(
+    name="reminder_rules", title="Напоминания по типу мероприятия", model=ReminderRule, can_delete=True,
+    default_sort="order",
+    fields=[
+        F("event_type", "Тип мероприятия", "fk", ref="event_types", required=True, immutable=True),
+        F("when", "Когда", "computed", getter=lambda s, r: r.when_label()),
+        F("hours_before", "За сколько часов до начала", "float",
+          help="Напоминание в определённое время — поле пустое"),
+        F("at_time", "Время", "time",
+          help="Например, 10:00 — «в определённое время до мероприятия»"),
+        F("days_before", "За сколько дней до мероприятия", "int",
+          help="Для «в определённое время»: 1 — в предыдущий день; 0 или пусто — в день мероприятия"),
+        F("confirm", "Запросить подтверждение участия", "bool"),
+        F("text", "Текст (пусто — текст по умолчанию)", "text", list=False),
+        F("is_active", "Активно", "bool"),
+        F("order", "Порядковый номер", "int"),
+    ],
+    filters=[Filter("event_type", "Тип мероприятия", "fk", ref="event_types"), Filter("is_active", "Активно", "bool")],
+    before_save=_reminder_rule_before,
 ))
 
 
@@ -377,11 +462,22 @@ register(Resource(
 
 
 def _questionnaire_before(session, q, data, admin, creating):
-    if data.get("purpose") == "registration" or (not creating and q.purpose == "registration" and "purpose" in data):
-        other = session.scalar(select(Questionnaire.id).where(Questionnaire.purpose == "registration",
-                                                              Questionnaire.id != (q.id or 0)))
-        if other and data.get("purpose", q.purpose) == "registration":
-            raise ValidationFailed("Анкета записи на мероприятие может быть только одна", "purpose")
+    purpose = data.get("purpose", q.purpose)
+    event = data.get("event", getattr(q, "event", None))
+    if purpose != "registration":
+        if event is not None:
+            raise ValidationFailed("Мероприятие задаётся только для анкеты записи", "event")
+        return
+    # анкета записи одна на мероприятие (и одна общая для мероприятий без своей)
+    event_id = event.id if event is not None else None
+    stmt = select(Questionnaire.id).where(Questionnaire.purpose == "registration",
+                                          Questionnaire.id != (q.id or 0))
+    stmt = (stmt.where(Questionnaire.event_id == event_id) if event_id is not None
+            else stmt.where(Questionnaire.event_id.is_(None)))
+    if session.scalar(stmt):
+        message = ("Анкета записи для этого мероприятия уже есть" if event_id is not None
+                   else "Общая анкета записи на мероприятие может быть только одна")
+        raise ValidationFailed(message, "event")
 
 
 register(Resource(
@@ -390,12 +486,15 @@ register(Resource(
         F("title", "Название", required=True),
         F("identifier", "identifier", required=True, immutable=True),
         F("purpose", "Назначение", "enum", QUESTIONNAIRE_PURPOSE, required=True),
+        F("event", "Мероприятие", "fk", ref="events",
+          help="Для анкеты записи: пусто — общая анкета для всех мероприятий"),
         F("description", "Описание", "text", list=False),
         F("is_active", "Активен", "bool"),
         F("questions_count", "Вопросов", "computed", getter=lambda s, q: len([x for x in q.questions if x.is_active])),
     ],
     search=search_ilike(Questionnaire.title, Questionnaire.identifier),
-    filters=[Filter("purpose", "Назначение", "enum", QUESTIONNAIRE_PURPOSE), Filter("is_active", "Активен", "bool")],
+    filters=[Filter("purpose", "Назначение", "enum", QUESTIONNAIRE_PURPOSE), Filter("is_active", "Активен", "bool"),
+             Filter("event", "Мероприятие", "fk", ref="events")],
     before_save=_questionnaire_before,
 ))
 
@@ -565,6 +664,14 @@ def _broadcast_before(session, b: Broadcast, data, admin, creating):
         b.status = "draft"
 
 
+def _broadcast_bot_text(session, b: Broadcast) -> str:
+    """Что получит участник: тексты шаблонов бота и текст администратора."""
+    try:
+        return "\n\n— — —\n\n".join(m.text for m in bsvc.render_messages(session, b, "telegram"))
+    except Exception:  # noqa: BLE001 — черновик может быть ещё не заполнен
+        return ""
+
+
 register(Resource(
     name="broadcasts", title="Рассылки", model=Broadcast, section="main", default_sort="-created_at",
     fields=[
@@ -576,6 +683,8 @@ register(Resource(
         F("questionnaire", "Опросник", "fk", ref="questionnaires", ref_filter={"purpose": "survey"}, list=False),
         F("text", "Текст", "text", list=False,
           help="Разметка: <b>, <i>, <u>, <s>, <code>, <a href=\"https://…\">"),
+        F("bot_text", "Сообщение бота (как получит участник)", "computed", list=False,
+          getter=_broadcast_bot_text),
         F("recipient_mode", "Способ выбора получателей", "enum", RECIPIENT_MODE, required=True, list=False),
         F("event_types", "Типы мероприятий", "m2m", ref="event_types", list=False),
         F("levels", "Уровни", "m2m", ref="levels", list=False),

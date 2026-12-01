@@ -134,6 +134,12 @@ def render_messages(session: Session, b: Broadcast, channel: str) -> list[OutMes
             text = render_template(sanitize_html(custom), event_values(event))
         else:
             text = render("70", event_values(event))
+        if b.reminder is not None and b.reminder.confirm and event is not None:
+            # галочка «Запросить подтверждение участия»: просьба и кнопки-ответы
+            text = text + "\n\n" + render("71", event_values(event))
+            buttons = [[Button("Подтвердить участие", f"ev:come:{event.id}")],
+                       [Button("Не смогу прийти", f"ev:skip_ask:{event.id}")], [btn_org()]]
+            return _with_buttons(split_long(text, limit), buttons, "71-reminder-confirm")
         return _with_buttons(split_long(text, limit), [[btn_org()], [btn_me()]], "70-reminder")
     if b.kind == "event_change":
         event = b.event

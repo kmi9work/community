@@ -191,6 +191,16 @@ const eventTabs = (ctx: Ctx): Tab[] => [
 
 function ParticipantMain({ row, setRow, reload }: Ctx) {
   const toast = useToast();
+  const remove = async () => {
+    if (!confirm(`Удалить участника «${row._label}»? Персональные данные и идентификаторы стираются, записи, ответы и согласия остаются обезличенными.`)) return;
+    try {
+      await api(`/api/participants/${row.id}/delete`, { method: "POST" });
+      toast("Участник удалён");
+      reload();
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  };
   return (
     <>
       <div className="actions-bar">
@@ -198,6 +208,7 @@ function ParticipantMain({ row, setRow, reload }: Ctx) {
           if (!confirm("Отозвать согласие на обработку персональных данных?")) return;
           try { await api(`/api/participants/${row.id}/revoke-consent`, { method: "POST" }); toast("Согласие отозвано"); reload(); } catch (e) { toast(errorText(e), "error"); }
         }}>Отозвать согласие</button>
+        <button className="danger" disabled={row.status !== "active"} onClick={remove}>Удалить участника</button>
       </div>
       <FieldForm resource="participants" row={row} onSaved={setRow} />
     </>
@@ -248,6 +259,25 @@ const questionnaireTabs = (ctx: Ctx): Tab[] => {
 const questionTabs = (ctx: Ctx): Tab[] => [
   { key: "main", title: "Вопрос", render: () => <FieldForm resource="questions" row={ctx.row} onSaved={ctx.setRow} /> },
   ...(ctx.row.answer_type !== "open" ? [{ key: "options", title: "Варианты ответа", render: () => <Sub resource="options" fixed={{ question: String(ctx.row.id) }} create={{ question: ctx.row.id }} /> }] : []),
+];
+
+// --- тип мероприятия ------------------------------------------------------------------------------
+
+const eventTypeTabs = (ctx: Ctx): Tab[] => [
+  { key: "main", title: "Тип мероприятия", render: () => <FieldForm resource="event_types" row={ctx.row} onSaved={ctx.setRow} /> },
+  {
+    key: "reminders",
+    title: "Напоминания по умолчанию",
+    render: () => (
+      <>
+        <p className="muted small">
+          При создании мероприятия эти напоминания копируются в его вкладку «Напоминания»; правка типа на уже
+          созданные мероприятия не влияет.
+        </p>
+        <Sub resource="reminder_rules" fixed={{ event_type: String(ctx.row.id) }} create={{ event_type: ctx.row.id }} />
+      </>
+    ),
+  },
 ];
 
 const runTabs = (ctx: Ctx): Tab[] => [
@@ -375,6 +405,7 @@ const CARDS: Record<string, (ctx: Ctx) => Tab[]> = {
   participants: participantTabs,
   questionnaires: questionnaireTabs,
   questions: questionTabs,
+  event_types: eventTypeTabs,
   runs: runTabs,
   broadcasts: broadcastTabs,
 };

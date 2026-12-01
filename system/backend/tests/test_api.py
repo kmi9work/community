@@ -129,6 +129,8 @@ def test_broadcast_flow_api(admin, tg):
     bid = r.json()["id"]
     p = admin.get(f"/api/broadcasts/{bid}/preview").json()
     assert p["recipients_count"] == 1
+    # в карточке видно, что получит участник (текст бота, а не только поля)
+    assert "Привет" in admin.get(f"/api/r/broadcasts/{bid}").json()["bot_text"]
     r = admin.post(f"/api/broadcasts/{bid}/test", headers=H)
     assert r.status_code == 422  # карточка администратора не привязана
     participant = admin.get("/api/r/participants").json()["items"][0]
@@ -189,3 +191,67 @@ def test_participant_columns_subscriptions_levels(admin, tg):
     assert row["activities"] == []
     new = [lv for lv in admin.get("/api/r/levels/options").json() if lv["label"] == "Посещение мероприятий"][0]
     assert admin.get("/api/r/participants", params={"f.level": new["id"]}).json()["total"] == 1
+
+
+def test_internal_fields_and_admin_delete(admin, tg):
+    """Внутренние имя и комментарий — только в админке; админ удаляет карточку."""
+    from app.models import Participant
+
+    User(tg, "1001").register()
+    pid = admin.get("/api/r/participants").json()["items"][0]["id"]
+    r = admin.patch(f"/api/r/participants/{pid}", json={"internal_name": "Ветеран", "internal_comment": "друг мастера"},
+                    headers=H)
+    assert r.status_code == 200, r.text
+    assert r.json()["internal_name"] == "Ветеран" and r.json()["internal_comment"] == "друг мастера"
+    # внутренние данные не подменяют имя в карточке и в боте
+    assert r.json()["first_name"] == "Иван"
+
+    r = admin.post(f"/api/participants/{pid}/delete", headers=H)
+    assert r.status_code == 200 and r.json()["status"] == "deleted"
+    row = admin.get(f"/api/r/participants/{pid}").json()
+    assert row["first_name"] == "" and row["telegram_id"] is None and row["deleted_at"]
+    assert row["internal_name"] == "" and row["internal_comment"] == ""
+    with db.session_scope() as s:
+        assert s.get(Participant, pid).status == "deleted"
+    assert admin.post(f"/api/participants/{pid}/delete", headers=H).status_code == 422
+
+
+def test_message_texts_catalog(admin):
+    items = admin.get("/api/messages").json()["items"]
+    keys = {m["key"] for m in items}
+    assert {"09", "70", "71", "72", "83"} <= keys
+    reminder = [m for m in items if m["key"] == "70"][0]
+    assert reminder["title"] and reminder["blocks"]
+    assert "event_title" in reminder["variables"] and "event_date" in reminder["variables"]
+
+
+def test_default_reminders_and_event_questionnaire(admin):
+    """Напоминания по умолчанию копируются в мероприятие; анкета записи — своя у мероприятия."""
+    types = admin.get("/api/r/event_types/options").json()
+    game = [t for t in types if t["label"] == "Игры"][0]
+    r = admin.post("/api/r/reminder_rules", json={"event_type": game["id"], "at_time": "10:00", "days_before": 1,
+                                                  "confirm": True}, headers=H)
+    assert r.status_code == 200, r.text
+    # два срока сразу — отказ
+    assert admin.post("/api/r/reminder_rules", json={"event_type": game["id"], "at_time": "10:00",
+                                                     "hours_before": 3}, headers=H).status_code == 422
+
+    r = admin.post("/api/r/events", json={"title": "Игра", "event_type": game["id"], "date": "2099-01-10"}, headers=H)
+    assert r.status_code == 200, r.text
+    ev = r.json()
+    rules = admin.get("/api/r/reminders", params={"f.event": ev["id"]}).json()["items"]
+    assert len(rules) == 1
+    assert rules[0]["at_time"] == "10:00:00" and rules[0]["days_before"] == 1 and rules[0]["confirm"] is True
+    assert rules[0]["when"] == "в 10:00 накануне"
+    assert rules[0]["bot_text"]  # текст бота по умолчанию виден в админке
+
+    payload = {"title": "Анкета игры", "identifier": "game_form", "purpose": "registration", "event": ev["id"]}
+    assert admin.post("/api/r/questionnaires", json=payload, headers=H).status_code == 200
+    assert admin.post("/api/r/questionnaires", json={**payload, "identifier": "game_form_2"},
+                      headers=H).status_code == 422
+    # общая анкета записи уже есть после наполнения
+    assert admin.post("/api/r/questionnaires", json={"title": "Общая", "identifier": "reg_common",
+                                                     "purpose": "registration"}, headers=H).status_code == 422
+    # у опроса мероприятия нет
+    assert admin.post("/api/r/questionnaires", json={"title": "Опрос", "identifier": "sv1", "purpose": "survey",
+                                                     "event": ev["id"]}, headers=H).status_code == 422

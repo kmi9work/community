@@ -182,6 +182,9 @@ class Participant(Base):
     consent: Mapped[bool] = mapped_column(Boolean, default=False)
     surveys_declined_all: Mapped[bool] = mapped_column(Boolean, default=False)
     deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    # Внутренние данные: проставляет администратор, участнику и боту не видны
+    internal_name: Mapped[str] = mapped_column(String(100), default="")
+    internal_comment: Mapped[str] = mapped_column(Text, default="")
 
     consents: Mapped[list["Consent"]] = relationship(back_populates="participant", order_by="Consent.given_at")
     subscriptions: Mapped[list["Subscription"]] = relationship(back_populates="participant")
@@ -289,6 +292,10 @@ class EventType(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
     level: Mapped[Level] = relationship(foreign_keys=[level_id])
+    # Напоминания по умолчанию: при создании мероприятия копируются в его «Напоминания»
+    reminder_rules: Mapped[list["ReminderRule"]] = relationship(
+        back_populates="event_type", order_by="(ReminderRule.order, ReminderRule.id)"
+    )
 
     def label(self) -> str:
         return self.name
@@ -336,7 +343,7 @@ class Event(Base):
     event_type: Mapped[EventType] = relationship()
     participations: Mapped[list["Participation"]] = relationship(back_populates="event")
     organizers: Mapped[list["OrganizerParticipation"]] = relationship(back_populates="event")
-    reminders: Mapped[list["Reminder"]] = relationship(back_populates="event", order_by="Reminder.hours_before.desc()")
+    reminders: Mapped[list["Reminder"]] = relationship(back_populates="event", order_by="Reminder.id")
 
     def label(self) -> str:
         return f"{self.title} ({self.date:%d.%m.%Y})" if self.date else self.title
@@ -354,6 +361,8 @@ class Participation(Base):
     registered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     # Подтверждение или отказ организатора
     decided_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    # Участник подтвердил участие по просьбе в напоминании
+    confirmed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
 
     participant: Mapped[Participant] = relationship(back_populates="participations")
     event: Mapped[Event] = relationship(back_populates="participations")
@@ -420,9 +429,12 @@ class Questionnaire(Base):
     title: Mapped[str] = mapped_column(String(300))
     identifier: Mapped[str] = mapped_column(String(64), unique=True)
     purpose: Mapped[str] = mapped_column(String(16), default="survey")
+    # Анкета записи: пусто — общая для всех мероприятий, иначе — анкета одного мероприятия
+    event_id: Mapped[Optional[int]] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"), index=True)
     description: Mapped[str] = mapped_column(Text, default="")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
+    event: Mapped[Optional["Event"]] = relationship()
     questions: Mapped[list["Question"]] = relationship(
         back_populates="questionnaire", order_by="(Question.order, Question.id)"
     )
@@ -548,19 +560,67 @@ class SurveyRefusal(Base):
 # --- напоминания и рассылки ------------------------------------------------------
 
 
+def reminder_when(hours_before: Optional[float], at_time: Optional[time], days_before: Optional[int]) -> str:
+    """Описание срока напоминания для админки."""
+    if at_time is not None:
+        days = days_before or 0
+        if days == 0:
+            return f"в {at_time:%H:%M} в день мероприятия"
+        if days == 1:
+            return f"в {at_time:%H:%M} накануне"
+        return f"в {at_time:%H:%M} за {days} дн."
+    if hours_before is None:
+        return "срок не задан"
+    return f"за {hours_before:g} ч"
+
+
 class Reminder(Base):
+    """Напоминание о мероприятии: за N часов до начала или в заданное местное время за N дней."""
+
     __tablename__ = "reminders"
     id: Mapped[int] = mapped_column(primary_key=True)
     event_id: Mapped[int] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"), index=True)
-    hours_before: Mapped[float] = mapped_column(Float)
+    hours_before: Mapped[Optional[float]] = mapped_column(Float)
+    # «В определённое время до мероприятия»: местное время и за сколько дней до даты
+    at_time: Mapped[Optional[time]] = mapped_column(Time)
+    days_before: Mapped[Optional[int]] = mapped_column(Integer)
     text: Mapped[str] = mapped_column(Text, default="")
+    # Просить участника подтвердить участие (сообщение 71, ответ — в «Участии»)
+    confirm: Mapped[bool] = mapped_column(Boolean, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
 
     event: Mapped[Event] = relationship(back_populates="reminders")
 
+    def when_label(self) -> str:
+        return reminder_when(self.hours_before, self.at_time, self.days_before)
+
     def label(self) -> str:
-        return f"За {self.hours_before:g} ч"
+        return self.when_label()
+
+
+class ReminderRule(Base):
+    """Напоминание по умолчанию для типа мероприятия: при создании мероприятия
+    правила копируются в его «Напоминания»."""
+
+    __tablename__ = "reminder_rules"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    event_type_id: Mapped[int] = mapped_column(ForeignKey("event_types.id", ondelete="CASCADE"), index=True)
+    hours_before: Mapped[Optional[float]] = mapped_column(Float)
+    at_time: Mapped[Optional[time]] = mapped_column(Time)
+    days_before: Mapped[Optional[int]] = mapped_column(Integer)
+    text: Mapped[str] = mapped_column(Text, default="")
+    confirm: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    order: Mapped[int] = mapped_column(Integer, default=0)
+
+    event_type: Mapped[EventType] = relationship(back_populates="reminder_rules")
+
+    def when_label(self) -> str:
+        return reminder_when(self.hours_before, self.at_time, self.days_before)
+
+    def label(self) -> str:
+        return self.when_label()
 
 
 class Broadcast(Base):

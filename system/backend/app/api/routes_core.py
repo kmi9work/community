@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import logs
+from .. import logs, texts
 from ..auth import hash_password, limiter, verify_password
 from ..models import Admin, Appeal, SavedView
 from ..util import audit, now_utc
@@ -95,6 +95,12 @@ def counters(admin: Admin = Depends(current_admin), session: Session = Depends(g
     """Счётчики для навигации админки."""
     unread = session.scalar(select(func.count(Appeal.id)).where(Appeal.processed.is_(False))) or 0
     return {"appeals_unread": unread}
+
+
+@router.get("/messages")
+def message_texts(admin: Admin = Depends(current_admin)):
+    """Все тексты сообщений бота из personal_docs/messages — только просмотр."""
+    return {"items": texts.catalog()}
 
 
 # --- представления ------------------------------------------------------------------------

@@ -210,6 +210,8 @@ def anonymize(session: Session, participant: Participant, actor: str) -> None:
     participant.status = "deleted"
     participant.consent = False
     participant.deleted_at = now_utc()
+    participant.internal_name = ""
+    participant.internal_comment = ""
     for appeal in session.scalars(select(Appeal).where(Appeal.participant_id == participant.id)):
         appeal.text = ""
     audit(session, actor, "participant_deleted", participant)

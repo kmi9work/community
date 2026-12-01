@@ -15,6 +15,9 @@ from .config import settings
 
 BLOCK_RE = re.compile(r"```text\n(.*?)\n```", re.S)
 VAR_RE = re.compile(r"\{\{\s*(\w+)\s*\}\}")
+HEADING_RE = re.compile(r"^#\s+(.+?)\s*$", re.M)
+WHEN_RE = re.compile(r"\*\*Когда:\*\*\s*(.+)")
+BUTTONS_RE = re.compile(r"\*\*Кнопки:\*\*\s*(.+)")
 
 
 class TextsMissing(RuntimeError):
@@ -39,12 +42,46 @@ def _load(directory: str) -> dict[str, list[str]]:
     return result
 
 
+@lru_cache(maxsize=1)
+def _catalog(directory: str) -> tuple[dict, ...]:
+    """Все тексты сообщений для админки: файл, название, когда отправляется, блоки."""
+    path = Path(directory)
+    if not path.is_dir():
+        return ()
+    items: list[dict] = []
+    for file in sorted(path.glob("*.md")):
+        if file.name.lower() == "readme.md":
+            continue
+        raw = file.read_text(encoding="utf-8")
+        blocks = BLOCK_RE.findall(raw)
+        if not blocks:
+            continue
+        heading = HEADING_RE.search(raw)
+        when = WHEN_RE.search(raw)
+        buttons = BUTTONS_RE.search(raw)
+        items.append({
+            "key": file.stem.split("-", 1)[0],
+            "file": file.name,
+            "title": heading.group(1).strip() if heading else file.stem,
+            "when": when.group(1).strip() if when else "",
+            "buttons": buttons.group(1).strip() if buttons else "",
+            "blocks": blocks,
+            "variables": sorted({name for block in blocks for name in VAR_RE.findall(block)}),
+        })
+    return tuple(items)
+
+
 def reload() -> None:
     _load.cache_clear()
+    _catalog.cache_clear()
 
 
 def templates() -> dict[str, list[str]]:
     return _load(str(settings.personal_docs_dir / "messages"))
+
+
+def catalog() -> list[dict]:
+    return list(_catalog(str(settings.personal_docs_dir / "messages")))
 
 
 def available() -> bool:

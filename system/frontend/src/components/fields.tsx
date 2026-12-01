@@ -35,6 +35,7 @@ export function FieldValue({ field, value }: { field: FieldMeta; value: any }) {
 
 function Computed({ value }: { value: any }) {
   if (typeof value === "boolean") return value ? <span className="yes">да</span> : <span className="muted">нет</span>;
+  if (typeof value === "string" && value.includes("\n")) return <div className="pre-line">{value}</div>;
   if (Array.isArray(value)) {
     if (!value.length) return <span className="muted">—</span>;
     if (typeof value[0] === "object" && value[0] && "question" in value[0])

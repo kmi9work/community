@@ -291,6 +291,18 @@ def revoke_consent(participant_id: int, admin: Admin = Depends(current_admin), s
     return {"ok": True}
 
 
+@router.post("/participants/{participant_id}/delete")
+def delete_participant(participant_id: int, admin: Admin = Depends(current_admin),
+                       session: Session = Depends(get_db)):
+    """Удаление участника администратором: та же очистка данных, что при отписке от ботов."""
+    p = _get(session, Participant, participant_id)
+    if p.status == "deleted":
+        raise crud.ValidationFailed("Карточка уже удалена")
+    psvc.anonymize(session, p, f"admin:{admin.id}")
+    logs.event("admin.participant_deleted", participant_id=p.id, admin_id=admin.id)
+    return {"ok": True, "status": p.status}
+
+
 # --- выгрузка в Excel --------------------------------------------------------------------------------------
 
 

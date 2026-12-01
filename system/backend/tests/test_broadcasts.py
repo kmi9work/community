@@ -290,3 +290,51 @@ def test_excel_export(user, tg):
     assert '=HYPERLINK("x")' in values
     cell = [c for c in flat["C"] if c.value == '=HYPERLINK("x")'][0]
     assert cell.data_type == "s"
+
+
+def test_reminder_due_modes():
+    """Срок напоминания: за N часов до начала или в определённое местное время за N дней."""
+    from datetime import date
+
+    from app.util import reminder_due
+
+    d = date(2026, 12, 15)
+    assert reminder_due(d, time(19, 0), hours_before=2) == datetime(2026, 12, 15, 14, 0, tzinfo=timezone.utc)
+    # 10:00 накануне — это 07:00 UTC (Москва, UTC+3)
+    assert reminder_due(d, time(19, 0), at_time=time(10, 0), days_before=1) == \
+        datetime(2026, 12, 14, 7, 0, tzinfo=timezone.utc)
+    assert reminder_due(d, None, at_time=time(10, 0), days_before=0) == \
+        datetime(2026, 12, 15, 7, 0, tzinfo=timezone.utc)
+    assert reminder_due(d, time(19, 0)) is None
+
+
+def test_reminder_with_confirmation(user, tg):
+    """Галочка «запросить подтверждение»: просьба в напоминании и ответ участника."""
+    user.register()
+    event_id = make_event("lecture", days=1, time=time(19, 0))
+    user.press(f"ev:join:{event_id}")
+    with db.session_scope() as s:
+        part = s.scalar(select(Participation))
+        esvc.confirm(s, part, "admin:1")
+        s.add(Reminder(event_id=event_id, at_time=(now_local() - timedelta(minutes=1)).time(), days_before=1,
+                       confirm=True, is_active=True))
+    with db.session_scope() as s:
+        assert delivery.schedule_reminders(s) == 1
+    run_worker()
+    message = tg.last()
+    assert message.key == "71-reminder-confirm"
+    assert "Подтвердите участие" in message.text  # тестовый шаблон 71 подставлен
+    buttons = [x.data for row in message.buttons for x in row]
+    assert f"ev:come:{event_id}" in buttons and f"ev:skip_ask:{event_id}" in buttons
+
+    user.press(f"ev:come:{event_id}")
+    assert tg.last().key == "72-event-come-confirmed"
+    [part] = q(Participation)
+    assert part.confirmed_at is not None and part.status == "registered"
+
+    user.press(f"ev:skip_ask:{event_id}")
+    assert tg.last().key == "69-event-cancel"
+    user.press(f"ev:skip:{event_id}")
+    assert tg.last().key == "69-event-cancelled"
+    [part] = q(Participation)
+    assert part.status == "cancelled"

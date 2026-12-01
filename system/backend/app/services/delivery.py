@@ -13,7 +13,7 @@ from ..db import is_postgres
 from ..messengers import get_adapter
 from ..messengers.base import SendError
 from ..models import UPCOMING_STATUSES, Broadcast, Delivery, Event, InboundEvent, Participant, Reminder
-from ..util import as_utc, event_start, hours, now_utc
+from ..util import as_utc, event_start, now_utc, reminder_due
 from . import broadcasts as bsvc
 from . import participants as psvc
 
@@ -154,10 +154,14 @@ def schedule_reminders(session: Session) -> int:
         start = event_start(event.date, event.time)
         if now >= start:
             continue
-        if now < start - hours(reminder.hours_before):
+        due = reminder_due(event.date, event.time, hours_before=reminder.hours_before,
+                           at_time=reminder.at_time, days_before=reminder.days_before)
+        if due is None or now < due:
             continue
         bsvc.create_system_broadcast(session, event, "reminder", f"Напоминание: {event.title}",
-                                     {"hours_before": reminder.hours_before}, reminder_id=reminder.id,
+                                     {"hours_before": reminder.hours_before,
+                                      "at_time": reminder.at_time.isoformat() if reminder.at_time else "",
+                                      "confirm": reminder.confirm}, reminder_id=reminder.id,
                                      recipient_mode="event_confirmed")
         reminder.sent_at = now
         session.flush()
