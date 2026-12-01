@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from app import db
 from app.config import settings
-from app.models import EventType, Questionnaire
+from app.models import EventType, Question, Questionnaire
 from app.seed import seed
 
 FIXTURES = Path(__file__).parent / "fixtures" / "personal_docs"
@@ -39,6 +39,7 @@ def test_new_questions_file_is_imported(engine, tmp_path):
 
         (docs / "questions" / "cases_club.md").write_text(
             "Ваш пол (выбор одного варианта)\n- Мужской\n- Женский\n"
+            "Зачем Вы идёте на игру? (возможность выбрать до двух вариантов)\n- Совсем другой вариант\n"
             "У вас есть кейс? (выбор одного варианта)\n- Да\n- Нет\n",
             encoding="utf-8",
         )
@@ -49,6 +50,12 @@ def test_new_questions_file_is_imported(engine, tmp_path):
         assert len(after) == len(before) + 1
         assert after["Ваш пол"] == ["game", "cases_club"]
         assert after["У вас есть кейс?"] == ["cases_club"]
+        # вопрос с тем же текстом не дублируется: получает тип, варианты из админки остаются
+        assert after["Зачем Вы идёте на игру?"] == ["game", "cases_club"]
+        with db.session_scope() as s:
+            q = s.scalar(select(Question).where(Question.text == "Зачем Вы идёте на игру?"))
+            assert q is not None
+            assert [o.text for o in q.options] == ["Люблю игры", "Азарт", "Знакомства"]
 
         # повторный запуск ничего не меняет
         with db.session_scope() as s:

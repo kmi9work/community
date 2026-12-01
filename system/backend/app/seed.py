@@ -200,9 +200,10 @@ def _import_questions(session: Session, folder: Path, questionnaire: Questionnai
     """Вопросы из `personal_docs/questions/<identifier типа>.md`.
 
     Файл даёт начальные вопросы анкеты записи для своего типа мероприятия. Уже
-    существующий вопрос с тем же текстом и теми же вариантами не дублируется —
-    ему добавляется тип (участник отвечает на такой вопрос один раз). Всё, что уже
-    есть, при повторном запуске не меняется; правки в CRM остаются.
+    существующий вопрос с тем же текстом не дублируется — ему добавляется тип
+    (участник отвечает на такой вопрос один раз); его варианты и настройки,
+    поправленные в админке, остаются как есть. Всё, что уже есть, при повторном
+    запуске не меняется; правки в CRM остаются.
     """
     if not folder.is_dir():
         return 0, 0, 0
@@ -240,14 +241,10 @@ def _import_questions(session: Session, folder: Path, questionnaire: Questionnai
 
 
 def _same_question(known: list[Question], item: dict) -> Question | None:
-    """Тот же вопрос: совпадают текст, вид ответа, число выборов и варианты."""
-    options = item["options"]
+    """Тот же вопрос: совпадает текст (варианты могли поправить в админке — их не трогаем)."""
+    text = item["text"]
     for question in known:
-        if question.text != item["text"] or question.answer_type != item["type"]:
-            continue
-        if question.max_choices != item["max"]:
-            continue
-        if [option.text for option in question.options] == options:
+        if question.text == text:
             return question
     return None
 
