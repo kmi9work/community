@@ -67,6 +67,7 @@ BROADCAST_KIND = {
     "reminder": "напоминание",
     "event_change": "изменение мероприятия",
     "participation": "подтверждение или отказ заявки",
+    "notification": "уведомление",
     "text": "текст",
 }
 BROADCAST_STATUS = {
@@ -185,6 +186,10 @@ class Participant(Base):
     # Внутренние данные: проставляет администратор, участнику и боту не видны
     internal_name: Mapped[str] = mapped_column(String(100), default="")
     internal_comment: Mapped[str] = mapped_column(Text, default="")
+    # Получатель уведомлений о действиях пользователей (категории независимы)
+    notify_bot_registration: Mapped[bool] = mapped_column(Boolean, default=False)
+    notify_event_registration: Mapped[bool] = mapped_column(Boolean, default=False)
+    notify_level_subscription: Mapped[bool] = mapped_column(Boolean, default=False)
 
     consents: Mapped[list["Consent"]] = relationship(back_populates="participant", order_by="Consent.given_at")
     subscriptions: Mapped[list["Subscription"]] = relationship(back_populates="participant")

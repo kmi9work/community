@@ -1,7 +1,7 @@
 """Разделы админки: поля, фильтры, поиск, правила сохранения."""
 from __future__ import annotations
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 
 from ..models import (
     ANSWER_TYPE,
@@ -117,6 +117,30 @@ def _participations_count(session, p: Participant) -> int:
         Participation.participant_id == p.id, Participation.status.in_(PARTICIPATION_ACTIVE))) or 0
 
 
+def _notifications(session, p: Participant) -> list[str]:
+    result = []
+    if p.notify_bot_registration:
+        result.append("регистрация в боте")
+    if p.notify_event_registration:
+        result.append("регистрация на мероприятие")
+    if p.notify_level_subscription:
+        result.append("подписка на уровни")
+    return result
+
+
+def _filter_notifications(q, raw):
+    flags = (
+        Participant.notify_bot_registration.is_(True),
+        Participant.notify_event_registration.is_(True),
+        Participant.notify_level_subscription.is_(True),
+    )
+    if raw == "true":
+        return q.where(or_(*flags))
+    if raw == "false":
+        return q.where(and_(*[flag.is_(False) for flag in flags]))
+    return q
+
+
 def _filter_messenger(q, raw):
     if raw == "telegram":
         return q.where(Participant.telegram_id.is_not(None))
@@ -157,6 +181,13 @@ register(Resource(
         F("subscriptions", "Подписки", "computed", getter=_subscriptions, list=False),
         F("levels", "Уровни", "computed", getter=_levels),
         F("activities", "Типы деятельности", "computed", getter=_activities, list=False),
+        F("notifications", "Уведомления", "computed", getter=_notifications),
+        F("notify_bot_registration", "Уведомления о регистрации в боте", "bool", list=False,
+          help="Присылать в Телеграм уведомления о новых участниках"),
+        F("notify_event_registration", "Уведомления о записи на мероприятие", "bool", list=False,
+          help="Присылать в Телеграм уведомления о новых записях из бота"),
+        F("notify_level_subscription", "Уведомления о подписке на уровни", "bool", list=False,
+          help="Присылать в Телеграм уведомления о выборе уровней"),
         F("participations_count", "Записей", "computed", getter=_participations_count),
         F("consent", "Согласие на обработку ПД", "bool", editable=False, list=False),
         F("surveys_declined_all", "Отказ от всех опросов", "bool", list=False),
@@ -174,6 +205,7 @@ register(Resource(
         Filter("level", "Уровень", "fk", ref="levels", apply=_filter_level),
         Filter("event_type", "Тип мероприятия", "fk", ref="event_types", apply=_filter_type),
         Filter("surveys_declined_all", "Отказ от опросов", "bool"),
+        Filter("notifications", "Получатель уведомлений", "bool", apply=_filter_notifications),
     ],
     can_edit=lambda p: p.status == "active",
     after_save=lambda s, o, d, a, c: audit(s, actor(a), "participant_edited", o, fields=sorted(d)),

@@ -93,6 +93,9 @@ def register_participant(session: Session, participant: Participant, event: Even
     session.flush()
     audit(session, actor, "participation_registered", part, event_id=event.id)
     logs.event("event.registered", participant_id=participant.id, event_id=event.id)
+    from . import notifications
+
+    notifications.event_registration(session, part)
     return part
 
 

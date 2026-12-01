@@ -145,6 +145,10 @@ def register(
     audit(session, f"participant:{participant.id}", "registered" if created else "linked_channel", participant,
           channel=channel)
     logs.event("participant.registered", participant_id=participant.id, channel=channel, linked=not created)
+    if created:
+        from . import notifications
+
+        notifications.bot_registration(session, participant, channel)
     return participant
 
 

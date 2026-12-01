@@ -5,7 +5,7 @@ import { FieldInput, FieldValue, toPayload } from "./fields";
 import { errorText, Modal, useToast } from "./ui";
 
 // Форма карточки: редактируемые поля + Сохранить; остальные — только показ.
-export function FieldForm({ resource, row, onSaved, hide = [] }: { resource: string; row: Row; onSaved: (r: Row) => void; hide?: string[] }) {
+export function FieldForm({ resource, row, onSaved, hide = [], only }: { resource: string; row: Row; onSaved: (r: Row) => void; hide?: string[]; only?: string[] }) {
   const meta = useMeta(resource);
   const toast = useToast();
   const [draft, setDraft] = useState<Record<string, any>>({});
@@ -13,7 +13,7 @@ export function FieldForm({ resource, row, onSaved, hide = [] }: { resource: str
   const [saving, setSaving] = useState(false);
   useEffect(() => setDraft({}), [row.id]);
   const editableRow = row._editable !== false;
-  const fields = meta.fields.filter((f) => !hide.includes(f.name) && f.type !== "image");
+  const fields = meta.fields.filter((f) => (only ? only.includes(f.name) : !hide.includes(f.name)) && f.type !== "image");
   const dirty = Object.keys(draft).length > 0;
 
   const save = async () => {

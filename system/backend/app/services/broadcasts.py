@@ -177,6 +177,28 @@ def render_messages(session: Session, b: Broadcast, channel: str) -> list[OutMes
         text = render("82", values)
         return _with_buttons(split_long(text, limit), [[btn_org()], [btn_me()]],
                              "82-event-participation-confirmed")
+    if b.kind == "notification":
+        from . import notifications
+
+        payload = b.payload or {}
+        key = notifications.TEMPLATES.get(payload.get("category", ""))
+        if key is None:
+            raise BroadcastError("Неизвестная категория уведомления")
+        name = _esc(payload.get("name", ""))
+        telegram_id = str(payload.get("telegram_id") or "")
+        if telegram_id.isdigit():
+            name = f'<a href="tg://user?id={telegram_id}">{name}</a>'
+        values = {
+            "participant": name,
+            "phone": payload.get("phone", ""),
+            "channel": payload.get("channel", ""),
+            "event_title": payload.get("event_title", ""),
+            "event_date": payload.get("event_date", ""),
+            "event_time": payload.get("event_time", ""),
+            "participation_status": payload.get("status", ""),
+            "levels": ", ".join(payload.get("levels") or []),
+        }
+        return [OutMessage(render(key, values, raw={"participant"}), key=f"{key}-notification")]
     raise BroadcastError("Неизвестный вид рассылки")
 
 
@@ -204,7 +226,7 @@ def preview(session: Session, b: Broadcast) -> dict:
     recipients = select_recipients(session, b)
     channels = {"telegram": 0, "max": 0}
     for p in recipients:
-        for ch in p.channel_ids():
+        for ch in _channels(b, p):
             channels[ch] += 1
     msgs = render_messages(session, b, "telegram")
     return {
@@ -222,6 +244,14 @@ def preview(session: Session, b: Broadcast) -> dict:
 # --- запуск -----------------------------------------------------------------------------
 
 
+def _channels(b: Broadcast, p: Participant) -> dict[str, str]:
+    """Каналы получателя: уведомления о действиях участников — только Телеграм."""
+    available = p.channel_ids()
+    if b.kind == "notification":
+        return {name: value for name, value in available.items() if name == "telegram"}
+    return available
+
+
 def launch(session: Session, b: Broadcast, actor: str) -> Broadcast:
     if b.status != "draft":
         raise BroadcastError("Запустить можно только черновик")
@@ -229,7 +259,7 @@ def launch(session: Session, b: Broadcast, actor: str) -> Broadcast:
     recipients = select_recipients(session, b)
     count = 0
     for p in recipients:
-        for channel in p.channel_ids():
+        for channel in _channels(b, p):
             session.add(Delivery(broadcast_id=b.id, participant_id=p.id, channel=channel, status="queued",
                                  attempt=1))
             count += 1

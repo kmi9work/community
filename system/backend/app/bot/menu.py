@@ -482,6 +482,12 @@ def interests_save(ctx: Ctx) -> None:
         level = ctx.session.get(Level, level_id)
         psvc.subscribe_types(ctx.session, ctx.participant, [t for t in level.event_types if t.is_active])
     ctx.session.flush()
+    if new_levels and ctx.participant is not None:
+        from ..services import notifications
+
+        chosen = [ctx.session.get(Level, level_id) for level_id in new_levels]
+        notifications.level_subscription(ctx.session, ctx.participant,
+                                         [lv for lv in chosen if lv is not None])
     ctx.reset_state("idle")
     audit(ctx.session, f"participant:{ctx.participant.id}", "interests_saved", ctx.participant,
           count=len(selected))

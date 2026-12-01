@@ -211,15 +211,18 @@ function ParticipantMain({ row, setRow, reload }: Ctx) {
         }}>Отозвать согласие</button>
         <button className="danger" disabled={row.status !== "active"} onClick={remove}>Удалить участника</button>
       </div>
-      <FieldForm resource="participants" row={row} onSaved={setRow} />
+      <FieldForm resource="participants" row={row} onSaved={setRow} hide={NOTIFY_FIELDS} />
     </>
   );
 }
+
+const NOTIFY_FIELDS = ["notify_bot_registration", "notify_event_registration", "notify_level_subscription"];
 
 const participantTabs = (ctx: Ctx): Tab[] => {
   const f = { participant: String(ctx.row.id) };
   return [
     { key: "main", title: "Данные", render: () => <ParticipantMain {...ctx} /> },
+    { key: "notifications", title: "Уведомления", render: () => <FieldForm resource="participants" row={ctx.row} only={NOTIFY_FIELDS} onSaved={ctx.setRow} /> },
     { key: "consents", title: "Согласия", render: () => <Sub resource="consents" fixed={f} /> },
     { key: "subs", title: "Подписки", render: () => <Sub resource="subscriptions" fixed={f} create={{ participant: ctx.row.id }} /> },
     { key: "interests", title: "Интересы", render: () => <Sub resource="interests" fixed={f} /> },
